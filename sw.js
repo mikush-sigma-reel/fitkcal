@@ -1,6 +1,6 @@
 // Service worker: aplikacja otwiera się błyskawicznie (pliki z cache), a nowa wersja dociąga się w tle.
 // Zapytania do Supabase/AI/Open Food Facts nigdy nie idą przez cache.
-const CACHE = "fitkcal-v5";
+const CACHE = "fitkcal-v6";
 const SHELL = [
   "./", "./index.html", "./css/app.css", "./manifest.webmanifest",
   "./js/app.js", "./js/helpers.js", "./js/calc.js", "./js/scanner.js", "./js/config.js", "./js/training.js",
