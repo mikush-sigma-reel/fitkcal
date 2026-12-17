@@ -81,6 +81,15 @@ create table if not exists public.ai_usage (
   primary key (user_id, day)
 );
 
+-- ───────── Uprawnienia (nowe projekty Supabase nie nadają ich automatycznie) ─────────
+grant usage on schema public to authenticated, service_role;
+grant select, insert, update, delete
+  on public.profiles, public.weights, public.food_entries, public.workouts, public.chat_messages
+  to authenticated;
+grant select on public.ai_usage to authenticated;
+grant all on all tables in schema public to service_role;
+grant usage, select on all sequences in schema public to authenticated, service_role;
+
 -- ───────── RLS ─────────
 alter table public.profiles      enable row level security;
 alter table public.weights       enable row level security;
@@ -145,3 +154,5 @@ drop trigger if exists on_auth_user_created on auth.users;
 create trigger on_auth_user_created
   after insert on auth.users
   for each row execute function public.handle_new_user();
+
+-- Dalsze zmiany: uruchom też po kolei supabase/migration-01-moje-dania.sql i supabase/migration-02-treningi.sql
