@@ -24,6 +24,10 @@ iPhone (PWA z GitHub Pages)
 ### 1. Supabase (baza + serwer), darmowy plan
 1. Załóż projekt na <https://supabase.com>.
 2. **SQL Editor → New query** → wklej całość z [`supabase/schema.sql`](supabase/schema.sql) → **Run**.
+   Potem tak samo, po kolei: [`migration-01-moje-dania.sql`](supabase/migration-01-moje-dania.sql) i
+   [`migration-02-treningi.sql`](supabase/migration-02-treningi.sql),
+   [`migration-03-wlasny-klucz.sql`](supabase/migration-03-wlasny-klucz.sql) (własny klucz AI w Profilu) i
+   [`migration-04-porownanie.sql`](supabase/migration-04-porownanie.sql) (porównanie kilogramów ze znajomym).
 3. **Authentication → Sign In / Providers → Email**: włączone. Dla wygody możesz wyłączyć „Confirm email”.
 
 ### 2. Klucz do AI
@@ -41,7 +45,8 @@ iPhone (PWA z GitHub Pages)
 | Nazwa | Wartość |
 |---|---|
 | `AI_PROVIDER` | `gemini` albo `claude` |
-| `AI_MODEL` | np. `gemini-2.5-flash` (sprawdź aktualną nazwę w AI Studio) albo `claude-haiku-5-5` |
+| `AI_MODEL` | np. `gemini-3.5-flash-lite` (sprawdź aktualną nazwę w AI Studio) albo `claude-haiku-5-5` |
+| `AI_FALLBACK_MODEL` | opcjonalnie: modele zapasowe po przecinku (domyślnie `gemini-3.5-flash-lite`) |
 | `GEMINI_API_KEY` | klucz z AI Studio (gdy gemini) |
 | `ANTHROPIC_API_KEY` | klucz z Anthropic (gdy claude) |
 | `AI_DAILY_LIMIT` | np. `150` (limit zapytań na osobę dziennie) |
