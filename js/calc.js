@@ -30,6 +30,9 @@ export function targets(p, weight) {
   const fat = Number(p.fat_g_kg ?? 0.8) * weight;
   const carbs = Math.max(0, (kcal - protein * 4 - fat * 9) / 4);
   const r = Math.round;
+  const o = p.target_override;
+  // Cel zatwierdzony z propozycji AI ma pierwszeństwo przed wzorem
+  if (o?.kcal) return { age, bmr: r(bmr), tdee: r(tdee), kcal: r(o.kcal), protein: r(o.protein), fat: r(o.fat), carbs: r(o.carbs), ai: true };
   return { age, bmr: r(bmr), tdee: r(tdee), kcal: r(kcal), protein: r(protein), fat: r(fat), carbs: r(carbs) };
 }
 

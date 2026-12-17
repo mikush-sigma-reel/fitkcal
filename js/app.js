@@ -2,8 +2,10 @@ import { sb, $, $$, h, r0, r1, MEALS, toast, openSheet, closeSheet, callAI, comp
 import { ACTIVITY, targets, sum, scale, localDay, shiftDay, mealForNow } from "./calc.js";
 import { startScanner, lookupBarcode } from "./scanner.js";
 import { SUPABASE_URL } from "./config.js";
+import { renderTraining, loadLibrary, coachHtml, bindCoach, setTrainingUser } from "./training.js";
 
 const state = { user: null, profile: null, weight: null, day: localDay(), pendingCoach: null };
+const sel = new Set(); // zaznaczone wpisy w dzienniku (id)
 const tgt = () => targets(state.profile, state.weight);
 const view = () => $("#view");
 
@@ -22,6 +24,7 @@ async function boot() {
 
 async function start() {
   document.body.classList.remove("auth");
+  setTrainingUser(state.user.id);
   await loadProfile();
   window.onhashchange = route;
   if (!state.profile?.sex || !state.weight) location.hash = "#settings";
@@ -44,6 +47,7 @@ function route() {
   const fn = VIEWS[name] ?? renderToday;
   $$("#tabs a").forEach((a) => a.classList.toggle("active", a.getAttribute("href") === `#${name}`));
   document.body.dataset.view = name;
+  sel.clear();
   closeSheet();
   fn().catch((e) => { console.error(e); toast(e.message, "err"); });
 }
@@ -87,6 +91,7 @@ async function renderToday() {
   const t = tgt(), s = sum(entries);
   const isToday = state.day === localDay();
   const dayLabel = isToday ? "Dziś" : state.day === shiftDay(localDay(), -1) ? "Wczoraj"
+    : state.day === shiftDay(localDay(), 1) ? "Jutro"
     : new Date(state.day + "T12:00").toLocaleDateString("pl-PL", { weekday: "short", day: "numeric", month: "short" });
 
   const C = 2 * Math.PI * 52;
@@ -106,8 +111,8 @@ async function renderToday() {
       <div class="meal-head"><h3>${label}</h3><span class="muted">${r0(kc)} kcal</span>
         <button class="icon-btn add-meal" data-meal="${key}" aria-label="Dodaj do: ${label}">＋</button></div>
       ${list.map((e) => `
-        <button class="entry" data-id="${e.id}">
-          <span class="entry-name">${h(e.name)}${e.grams ? ` <span class="muted">${r0(e.grams)} g</span>` : ""}</span>
+        <button class="entry ${sel.has(e.id) ? "sel" : ""}" data-id="${e.id}">
+          <span class="entry-name"><span class="check">✓</span>${h(e.name)}${e.grams ? ` <span class="muted">${r0(e.grams)} g</span>` : ""}</span>
           <span class="entry-kcal">${r0(e.kcal)}</span>
           <span class="entry-macros muted">B ${r1(e.protein)} · T ${r1(e.fat)} · W ${r1(e.carbs)}</span>
         </button>`).join("") || `<div class="empty muted">—</div>`}
@@ -118,7 +123,7 @@ async function renderToday() {
     <header class="day-nav">
       <button class="icon-btn" id="prev" aria-label="Poprzedni dzień">‹</button>
       <h2>${dayLabel}</h2>
-      <button class="icon-btn" id="next" aria-label="Następny dzień" ${isToday ? "disabled" : ""}>›</button>
+      <button class="icon-btn" id="next" aria-label="Następny dzień" ${state.day >= shiftDay(localDay(), 2) ? "disabled" : ""}>›</button>
     </header>
     ${t ? "" : `<a class="banner" href="#settings">Uzupełnij profil i wagę, żeby wyliczyć Twój dzienny cel →</a>`}
     <div class="card summary">
@@ -137,13 +142,215 @@ async function renderToday() {
       </div>
     </div>
     ${mealHtml}
-    <button class="fab" id="fab" aria-label="Dodaj jedzenie">＋</button>`;
+    ${sel.size ? "" : `<p class="hint muted">Przytrzymaj wpis, żeby zaznaczyć kilka — zapiszesz je jako danie albo skopiujesz na inny dzień.</p>`}
+    ${sel.size
+      ? `<div class="selbar">
+          <span class="grow"><b>${sel.size}</b> zazn. · ${r0(sum(entries.filter((e) => sel.has(e.id))).kcal)} kcal</span>
+          <button class="btn small" id="sel-save">⭐ Danie</button>
+          <button class="btn small" id="sel-copy">↔ Dzień</button>
+          <button class="icon-btn" id="sel-del" aria-label="Usuń zaznaczone">🗑</button>
+          <button class="icon-btn" id="sel-x" aria-label="Anuluj zaznaczanie">✕</button>
+        </div>`
+      : `<button class="fab" id="fab" aria-label="Dodaj jedzenie">＋</button>`}`;
 
-  $("#prev").onclick = () => { state.day = shiftDay(state.day, -1); renderToday(); };
-  $("#next").onclick = () => { if (!isToday) { state.day = shiftDay(state.day, 1); renderToday(); } };
-  $("#fab").onclick = () => openAdd();
+  const go = (n) => { sel.clear(); state.day = shiftDay(state.day, n); renderToday(); };
+  $("#prev").onclick = () => go(-1);
+  $("#next").onclick = () => { if (state.day < shiftDay(localDay(), 2)) go(1); };
   $$(".add-meal").forEach((b) => (b.onclick = () => openAdd(b.dataset.meal)));
-  $$(".entry").forEach((b) => (b.onclick = () => openEntry(entries.find((e) => String(e.id) === b.dataset.id))));
+
+  const picked = () => entries.filter((e) => sel.has(e.id));
+  const toggle = (id) => { sel.has(id) ? sel.delete(id) : sel.add(id); renderToday(); };
+  $$(".entry").forEach((b) => {
+    const id = Number(b.dataset.id);
+    onLongPress(b, () => { navigator.vibrate?.(15); toggle(id); });
+    b.onclick = () => (sel.size ? toggle(id) : openEntry(entries.find((e) => e.id === id)));
+  });
+
+  if (sel.size) {
+    $("#sel-x").onclick = () => { sel.clear(); renderToday(); };
+    $("#sel-save").onclick = () => openSaveDish(picked().map(({ name, grams, kcal, protein, fat, carbs }) =>
+      ({ name, grams, kcal, protein, fat, carbs })));
+    $("#sel-copy").onclick = () => openCopyMove(picked());
+    $("#sel-del").onclick = async () => {
+      if (!confirm(`Usunąć ${sel.size} wpis(y)?`)) return;
+      const { error } = await sb.from("food_entries").delete().in("id", [...sel]);
+      if (error) return toast(error.message, "err");
+      sel.clear(); renderToday();
+    };
+  } else {
+    $("#fab").onclick = () => openAdd();
+  }
+}
+
+// Przytrzymanie palca (iOS nie ma natywnego "long press" dla przycisków)
+function onLongPress(el, fn, ms = 450) {
+  let timer = null, fired = false, x = 0, y = 0;
+  const cancel = () => clearTimeout(timer);
+  el.addEventListener("touchstart", (e) => {
+    fired = false;
+    x = e.touches[0].clientX; y = e.touches[0].clientY;
+    timer = setTimeout(() => { fired = true; fn(); }, ms);
+  }, { passive: true });
+  el.addEventListener("touchmove", (e) => {
+    if (Math.abs(e.touches[0].clientX - x) > 10 || Math.abs(e.touches[0].clientY - y) > 10) cancel();
+  }, { passive: true });
+  el.addEventListener("touchend", (e) => { cancel(); if (fired) e.preventDefault(); });
+  el.addEventListener("contextmenu", (e) => { e.preventDefault(); if (!fired) fn(); }); // desktop: prawy klik
+}
+
+// ───────── Pasek dni (14 wstecz, 2 do przodu) ─────────
+function dayStrip(selected) {
+  const today = localDay();
+  const days = Array.from({ length: 17 }, (_, i) => shiftDay(today, i - 14));
+  return `<div class="daystrip">${days.map((d) => {
+    const dt = new Date(d + "T12:00");
+    const label = d === today ? "Dziś" : d === shiftDay(today, 1) ? "Jutro" : d === shiftDay(today, -1) ? "Wczoraj"
+      : dt.toLocaleDateString("pl-PL", { weekday: "short" });
+    return `<button type="button" data-day="${d}" class="${d === selected ? "on" : ""}"><small>${label}</small><b>${dt.getDate()}</b></button>`;
+  }).join("")}</div>`;
+}
+
+function bindDayStrip(root, onPick) {
+  const strip = $(".daystrip", root);
+  $$("button", strip).forEach((b) => (b.onclick = () => {
+    $$("button", strip).forEach((x) => x.classList.toggle("on", x === b));
+    onPick(b.dataset.day);
+  }));
+  $(".on", strip)?.scrollIntoView({ inline: "center", block: "nearest" });
+}
+
+// ───────── Kopiuj / przenieś na inny dzień ─────────
+function openCopyMove(list) {
+  let day = state.day === localDay() ? shiftDay(localDay(), 1) : localDay();
+  let meal = "keep";
+  const sheet = openSheet(`
+    <div class="sheet-head"><h3>${list.length > 1 ? `${list.length} wpisy` : h(list[0].name)} → inny dzień</h3>
+      <button class="icon-btn" data-close aria-label="Zamknij">✕</button></div>
+    <p class="muted small">Kopiuj = zjadłeś to samo jeszcze raz (zostaje też tutaj). Przenieś = pomyłka, wpis zmienia dzień.</p>
+    ${dayStrip(day)}
+    <div class="seg meal-seg">
+      <button type="button" data-meal="keep" class="on">Bez zmian</button>
+      ${Object.entries(MEALS).map(([k, l]) => `<button type="button" data-meal="${k}">${l}</button>`).join("")}
+    </div>
+    <div class="row">
+      <button class="btn primary grow" id="cm-copy">⧉ Kopiuj</button>
+      <button class="btn grow" id="cm-move">→ Przenieś</button>
+    </div>`);
+  bindDayStrip(sheet, (d) => (day = d));
+  $$(".meal-seg button", sheet).forEach((b) => (b.onclick = () => {
+    meal = b.dataset.meal;
+    $$(".meal-seg button", sheet).forEach((x) => x.classList.toggle("on", x === b));
+  }));
+  const done = (msg) => {
+    sel.clear(); closeSheet(); renderToday();
+    toast(`${msg} na ${new Date(day + "T12:00").toLocaleDateString("pl-PL", { weekday: "long", day: "numeric", month: "short" })}`, "ok");
+  };
+  $("#cm-copy", sheet).onclick = async () => {
+    const { error } = await sb.from("food_entries").insert(list.map((e) => ({
+      day, meal: meal === "keep" ? e.meal : meal, name: e.name, grams: e.grams, kcal: e.kcal,
+      protein: e.protein, fat: e.fat, carbs: e.carbs, source: e.source, barcode: e.barcode,
+    })));
+    if (error) return toast(error.message, "err");
+    done("Skopiowano");
+  };
+  $("#cm-move", sheet).onclick = async () => {
+    const patch = meal === "keep" ? { day } : { day, meal };
+    const { error } = await sb.from("food_entries").update(patch).in("id", list.map((e) => e.id));
+    if (error) return toast(error.message, "err");
+    done("Przeniesiono");
+  };
+}
+
+// ───────── Moje dania ─────────
+function openSaveDish(items, existing = null) {
+  const sheet = openSheet(`
+    <div class="sheet-head"><h3>${existing ? "Edytuj danie" : "⭐ Zapisz jako danie"}</h3>
+      <button class="icon-btn" data-close aria-label="Zamknij">✕</button></div>
+    <label>Nazwa<input id="dish-name" value="${h(existing?.name ?? "")}" placeholder="np. Klasyczne tosty"></label>
+    <div id="dish-items"></div>
+    <div class="total" id="dish-total"></div>
+    <button class="btn primary wide" id="dish-save">Zapisz</button>
+    ${existing ? `<button class="btn danger wide" id="dish-del">Usuń danie</button>` : ""}`);
+  const ed = itemsEditor($("#dish-items", sheet), items, () => {
+    const s = sum(ed.items());
+    $("#dish-total", sheet).innerHTML = `Razem: <b>${r0(s.kcal)} kcal</b> · B ${r1(s.protein)} · T ${r1(s.fat)} · W ${r1(s.carbs)}`;
+  });
+  $("#dish-name", sheet).focus();
+  $("#dish-save", sheet).onclick = async () => {
+    const name = $("#dish-name", sheet).value.trim();
+    if (!name) return toast("Podaj nazwę dania", "warn");
+    const clean = ed.items().map(({ name, grams, kcal, protein, fat, carbs }) =>
+      ({ name, grams: r0(grams), kcal: r0(kcal), protein: r1(protein), fat: r1(fat), carbs: r1(carbs) }));
+    if (!clean.length) return toast("Danie musi mieć choć jeden składnik", "warn");
+    const row = { name, items: clean, updated_at: new Date().toISOString() };
+    const { error } = existing
+      ? await sb.from("saved_meals").update(row).eq("id", existing.id)
+      : await sb.from("saved_meals").insert(row);
+    if (error) return toast(error.message, "err");
+    sel.clear(); closeSheet(); toast(`Zapisano „${name}” w ⭐ Moje`, "ok");
+    if (document.body.dataset.view === "today") renderToday();
+  };
+  if (existing) $("#dish-del", sheet).onclick = async () => {
+    if (!confirm(`Usunąć danie „${existing.name}”?`)) return;
+    await sb.from("saved_meals").delete().eq("id", existing.id);
+    closeSheet(); toast("Usunięto danie");
+  };
+}
+
+// Edytowalna lista składników: zmiana gramów od razu przelicza kcal i makro danego składnika.
+// Zwraca { items(), setMultiplier(m) }; checkboxy pozwalają pominąć składnik.
+function itemsEditor(box, initial, onChange, { checkable = false } = {}) {
+  const base = initial.map((i) => ({ ...i, grams: Number(i.grams) || 0 }));
+  let cur = base.map((i) => ({ ...i }));
+  const on = base.map(() => true);
+  const num = (k, v, step) => `<label>${k}<input data-k="${k}" type="number" inputmode="decimal" step="${step}" value="${v}"></label>`;
+  const render = () => {
+    box.innerHTML = cur.map((it, i) => `
+      <div class="item ${on[i] ? "" : "off"}" data-i="${i}">
+        <div class="row">
+          ${checkable ? `<input type="checkbox" class="it-on" ${on[i] ? "checked" : ""} aria-label="Uwzględnij">` : ""}
+          <input class="it-name" value="${h(it.name)}">
+          ${checkable ? "" : `<button type="button" class="icon-btn it-rm" aria-label="Usuń składnik">✕</button>`}
+        </div>
+        <div class="item-nums">
+          ${num("g", r0(it.grams), "any")}${num("kcal", r0(it.kcal), "any")}
+          ${num("B", r1(it.protein), "any")}${num("T", r1(it.fat), "any")}${num("W", r1(it.carbs), "any")}
+        </div>
+      </div>`).join("");
+    $$(".item", box).forEach((row) => {
+      const i = Number(row.dataset.i);
+      const fields = { kcal: "kcal", B: "protein", T: "fat", W: "carbs" };
+      const refresh = () => {
+        $('[data-k="kcal"]', row).value = r0(cur[i].kcal);
+        for (const k of ["B", "T", "W"]) $(`[data-k="${k}"]`, row).value = r1(cur[i][fields[k]]);
+      };
+      $(".it-name", row).oninput = (e) => (cur[i].name = e.target.value);
+      $('[data-k="g"]', row).oninput = (e) => {
+        // skalujemy od wartości bazowych, żeby wielokrotne zmiany nie kumulowały zaokrągleń
+        const g = Number(e.target.value) || 0;
+        cur[i] = { ...scale(base[i], g), name: cur[i].name };
+        refresh(); onChange();
+      };
+      for (const [k, key] of Object.entries(fields)) {
+        $(`[data-k="${k}"]`, row).oninput = (e) => {
+          cur[i][key] = Number(e.target.value) || 0;
+          // ręczna zmiana wartości ustala nową bazę dla dalszego skalowania
+          base[i] = { ...cur[i] };
+          onChange();
+        };
+      }
+      const rm = $(".it-rm", row);
+      if (rm) rm.onclick = () => { base.splice(i, 1); cur.splice(i, 1); on.splice(i, 1); render(); onChange(); };
+      const cb = $(".it-on", row);
+      if (cb) cb.onchange = () => { on[i] = cb.checked; row.classList.toggle("off", !cb.checked); onChange(); };
+    });
+  };
+  render();
+  queueMicrotask(onChange); // po zwróceniu obiektu, żeby wywołujący miał już do niego dostęp
+  return {
+    items: () => cur.filter((_, i) => on[i]),
+    setMultiplier: (m) => { cur = base.map((b, i) => ({ ...scale(b, b.grams * m), name: cur[i].name })); render(); onChange(); },
+  };
 }
 
 async function addEntries(rows, meal) {
@@ -152,10 +359,11 @@ async function addEntries(rows, meal) {
     kcal: r0(r.kcal), protein: r1(r.protein), fat: r1(r.fat), carbs: r1(r.carbs),
     source: r.source ?? "manual", barcode: r.barcode ?? null,
   })));
-  if (error) return toast(error.message, "err");
+  if (error) { toast(error.message, "err"); return false; }
   closeSheet();
   toast(`Dodano: ${r0(sum(rows).kcal)} kcal`, "ok");
   if (location.hash === "#today" || !location.hash) renderToday();
+  return true;
 }
 
 // ───────── Arkusz dodawania ─────────
@@ -173,6 +381,7 @@ function openAdd(presetMeal) {
     ${mealPicker(meal)}
     <div class="seg mode-seg">
       <button type="button" data-mode="ai" class="on">✨ AI</button>
+      <button type="button" data-mode="mine">⭐ Moje</button>
       <button type="button" data-mode="code">▥ Kod</button>
       <button type="button" data-mode="manual">✎ Ręcznie</button>
     </div>
@@ -189,6 +398,11 @@ function openAdd(presetMeal) {
       </div>
       <button class="btn primary wide" id="analyze">Policz z AI</button>
       <div id="ai-result"></div>
+    </div>
+
+    <div class="pane" data-pane="mine" hidden>
+      <input id="mine-q" type="search" placeholder="Szukaj w moich daniach…">
+      <div id="mine-list"></div>
     </div>
 
     <div class="pane" data-pane="code" hidden>
@@ -219,6 +433,7 @@ function openAdd(presetMeal) {
     $$(".mode-seg button", sheet).forEach((x) => x.classList.toggle("on", x === b));
     $$(".pane", sheet).forEach((p) => (p.hidden = p.dataset.pane !== b.dataset.mode));
     stop();
+    if (b.dataset.mode === "mine") renderMine();
     if (b.dataset.mode === "code") {
       try { stopScan = await startScanner("scan-area", (code) => { stopScan = null; showProduct(code); }); }
       catch (e) { $("#scan-area", sheet).innerHTML = `<p class="muted">Kamera niedostępna (${h(e.message || e)}). Wpisz kod ręcznie.</p>`; }
@@ -260,38 +475,74 @@ function openAdd(presetMeal) {
     const conf = { low: "niska", medium: "średnia", high: "wysoka" }[res?.confidence] ?? "";
     box.innerHTML = `
       ${res ? `<p class="note">${h(res.note)}${conf ? ` <span class="muted">(pewność: ${conf})</span>` : ""}</p>` : ""}
-      ${items.map((it, i) => `
-        <div class="item" data-i="${i}">
-          <div class="row"><input class="it-name" value="${h(it.name)}"><button class="icon-btn it-rm" aria-label="Usuń">✕</button></div>
-          <div class="item-nums">
-            <label>g<input class="it-g" type="number" inputmode="decimal" value="${r0(it.grams)}"></label>
-            <label>kcal<input data-k="kcal" type="number" inputmode="decimal" value="${r0(it.kcal)}"></label>
-            <label>B<input data-k="protein" type="number" inputmode="decimal" step="any" value="${r1(it.protein)}"></label>
-            <label>T<input data-k="fat" type="number" inputmode="decimal" step="any" value="${r1(it.fat)}"></label>
-            <label>W<input data-k="carbs" type="number" inputmode="decimal" step="any" value="${r1(it.carbs)}"></label>
-          </div>
-        </div>`).join("")}
+      <div id="ai-items"></div>
       <div class="total" id="ai-total"></div>
-      <button class="btn primary wide" id="ai-add">Dodaj do dziennika</button>`;
-
-    const total = () => {
-      const s = sum(items);
+      <button class="btn primary wide" id="ai-add">Dodaj do dziennika</button>
+      <button class="btn ghost wide" id="ai-dish">⭐ Zapisz jako moje danie</button>`;
+    const ed = itemsEditor($("#ai-items", box), items, () => {
+      const s = sum(ed.items());
       $("#ai-total", sheet).innerHTML = `Razem: <b>${r0(s.kcal)} kcal</b> · B ${r1(s.protein)} · T ${r1(s.fat)} · W ${r1(s.carbs)}`;
-    };
-    total();
-    $$(".item", box).forEach((row) => {
-      const i = Number(row.dataset.i);
-      $(".it-name", row).oninput = (e) => (items[i].name = e.target.value);
-      $(".it-g", row).onchange = (e) => {
-        // zmiana gramów przelicza całą pozycję proporcjonalnie
-        items[i] = scale(items[i], Number(e.target.value) || 0);
-        renderItems(null);
-      };
-      $$("[data-k]", row).forEach((inp) => (inp.oninput = () => { items[i][inp.dataset.k] = Number(inp.value) || 0; total(); }));
-      $(".it-rm", row).onclick = () => { items.splice(i, 1); renderItems(null); };
     });
-    $("#ai-add", sheet).onclick = () => addEntries(items, meal);
+    $("#ai-add", sheet).onclick = () => addEntries(ed.items().map((i) => ({ ...i, source: "ai" })), meal);
+    $("#ai-dish", sheet).onclick = () => {
+      // dodaj do dziennika i od razu zaproponuj zapis jako danie
+      const list = ed.items();
+      addEntries(list.map((i) => ({ ...i, source: "ai" })), meal).then((ok) => ok && openSaveDish(list));
+    };
   }
+
+  // — Moje dania —
+  async function renderMine() {
+    const box = $("#mine-list", sheet);
+    box.innerHTML = `<p class="muted">Ładuję…</p>`;
+    const { data: dishes = [], error } = await sb.from("saved_meals").select("*").order("name");
+    if (error) { box.innerHTML = `<p class="note">${h(error.message)}</p>`; return; }
+    if (!dishes.length) {
+      box.innerHTML = `<p class="note">Nie masz jeszcze zapisanych dań. W dzienniku przytrzymaj wpisy i kliknij <b>⭐ Danie</b>, albo zapisz wynik z ✨ AI.</p>`;
+      return;
+    }
+    const filter = $("#mine-q", sheet).value.trim().toLowerCase();
+    box.innerHTML = dishes.filter((d) => !filter || d.name.toLowerCase().includes(filter)).map((d) => {
+      const s = sum(d.items ?? []);
+      return `<button class="dish" data-id="${d.id}"><span class="grow"><b>${h(d.name)}</b>
+        <span class="muted small">${(d.items ?? []).map((i) => h(i.name)).join(", ")}</span></span>
+        <span class="entry-kcal">${r0(s.kcal)}</span></button>`;
+    }).join("") || `<p class="muted">Brak dań pasujących do „${h(filter)}”.</p>`;
+    $$(".dish", box).forEach((b) => {
+      const d = dishes.find((x) => String(x.id) === b.dataset.id);
+      b.onclick = () => openDish(d);
+      onLongPress(b, () => openSaveDish(d.items, d));
+    });
+  }
+
+  function openDish(d) {
+    const box = $("#mine-list", sheet);
+    box.innerHTML = `
+      <div class="row"><button class="icon-btn" id="dish-back" aria-label="Wróć">‹</button><b class="grow">${h(d.name)}</b>
+        <button class="btn ghost small" id="dish-edit">Edytuj</button></div>
+      <div class="seg mult-seg">${[0.5, 1, 1.5, 2].map((m) =>
+        `<button type="button" data-m="${m}" class="${m === 1 ? "on" : ""}">${m === 0.5 ? "½" : m === 1.5 ? "1½" : m}×</button>`).join("")}</div>
+      <p class="muted small">Odznacz składnik, którego dziś nie było. Zmiana gramów przelicza resztę.</p>
+      <div id="dish-items"></div>
+      <div class="total" id="dish-total"></div>
+      <button class="btn primary wide" id="dish-add">Dodaj do dziennika</button>`;
+    const ed = itemsEditor($("#dish-items", box), d.items ?? [], () => {
+      const s = sum(ed.items());
+      $("#dish-total", box).innerHTML = `Razem: <b>${r0(s.kcal)} kcal</b> · B ${r1(s.protein)} · T ${r1(s.fat)} · W ${r1(s.carbs)}`;
+    }, { checkable: true });
+    $$(".mult-seg button", box).forEach((b) => (b.onclick = () => {
+      $$(".mult-seg button", box).forEach((x) => x.classList.toggle("on", x === b));
+      ed.setMultiplier(Number(b.dataset.m));
+    }));
+    $("#dish-back", box).onclick = renderMine;
+    $("#dish-edit", box).onclick = () => openSaveDish(d.items, d);
+    $("#dish-add", box).onclick = () => {
+      const list = ed.items();
+      if (!list.length) return toast("Zaznacz choć jeden składnik", "warn");
+      addEntries(list, meal);
+    };
+  }
+  $("#mine-q", sheet).oninput = renderMine;
 
   // — Kod kreskowy —
   $("#code-go", sheet).onclick = () => { const c = $("#code-input", sheet).value.trim(); if (c) { stop(); showProduct(c); } };
@@ -351,7 +602,8 @@ function openEntry(e) {
       <button class="btn primary full">Zapisz</button>
     </form>
     <div class="row">
-      <button class="btn ghost grow" id="again">↻ Zjedz ponownie dziś</button>
+      <button class="btn ghost grow" id="again">↔ Kopiuj / przenieś</button>
+      <button class="btn ghost" id="dish">⭐</button>
       <button class="btn danger" id="del">Usuń</button>
     </div>`);
   const f = $("#ef", sheet);
@@ -359,11 +611,19 @@ function openEntry(e) {
     meal = b.dataset.meal;
     $$(".meal-seg button", sheet).forEach((x) => x.classList.toggle("on", x === b));
   }));
-  f.grams.onchange = () => {
-    const s = scale({ grams: e.grams, kcal: +f.kcal.value, protein: +f.protein.value, fat: +f.fat.value, carbs: +f.carbs.value }, +f.grams.value || 0);
-    e = { ...e, grams: s.grams };
+  // gramy przeliczają resztę na bieżąco; ręczna zmiana kcal/makro ustala nową bazę
+  let base = { grams: Number(e.grams) || 0, kcal: +e.kcal, protein: +e.protein, fat: +e.fat, carbs: +e.carbs };
+  f.grams.oninput = () => {
+    const s = scale(base, Number(f.grams.value) || 0);
     f.kcal.value = r0(s.kcal); f.protein.value = r1(s.protein); f.fat.value = r1(s.fat); f.carbs.value = r1(s.carbs);
   };
+  for (const k of ["kcal", "protein", "fat", "carbs"]) {
+    f[k].oninput = () => {
+      base = { grams: Number(f.grams.value) || 0, kcal: +f.kcal.value, protein: +f.protein.value, fat: +f.fat.value, carbs: +f.carbs.value };
+    };
+  }
+  $("#dish", sheet).onclick = () => openSaveDish([{ name: f.name.value, grams: +f.grams.value, kcal: +f.kcal.value,
+    protein: +f.protein.value, fat: +f.fat.value, carbs: +f.carbs.value }]);
   f.onsubmit = async (ev) => {
     ev.preventDefault();
     const { error } = await sb.from("food_entries").update({
@@ -373,14 +633,7 @@ function openEntry(e) {
     if (error) return toast(error.message, "err");
     closeSheet(); renderToday();
   };
-  $("#again", sheet).onclick = async () => {
-    const { error } = await sb.from("food_entries").insert({
-      day: localDay(), meal: mealForNow(), name: e.name, grams: e.grams, kcal: e.kcal,
-      protein: e.protein, fat: e.fat, carbs: e.carbs, source: e.source, barcode: e.barcode,
-    });
-    if (error) return toast(error.message, "err");
-    closeSheet(); state.day = localDay(); renderToday(); toast("Dodano do dzisiaj", "ok");
-  };
+  $("#again", sheet).onclick = () => openCopyMove([e]);
   $("#del", sheet).onclick = async () => {
     if (!confirm(`Usunąć „${e.name}”?`)) return;
     const { error } = await sb.from("food_entries").delete().eq("id", e.id);
@@ -391,8 +644,8 @@ function openEntry(e) {
 
 // ═════════ Trener ═════════
 const QUICK = [
+  "Co zjeść, żeby domknąć dzisiejsze makro?",
   "Zaproponuj mi trening na dziś",
-  "Co zjeść na kolację, żeby dobić białko?",
   "Podsumuj mój ostatni tydzień",
   "Rozpisz mi plan treningowy na tydzień",
 ];
@@ -401,12 +654,15 @@ async function renderCoach() {
   const { data: msgs = [] } = await sb.from("chat_messages").select("role, content, created_at")
     .order("created_at", { ascending: false }).limit(60);
   msgs.reverse();
+  let lib = new Map();
+  try { lib = await loadLibrary(); } catch { /* bez biblioteki kafelki się po prostu nie pokażą */ }
+  const bubble = (m) => m.role === "assistant" ? coachHtml(m.content, lib) : `<p>${h(m.content)}</p>`;
 
   view().innerHTML = `
     <header class="page-head"><h2>Trener</h2><button class="btn ghost small" id="clear">Wyczyść</button></header>
     <div class="chat" id="chat">
       ${msgs.length ? "" : `<div class="bubble assistant"><p>Cześć! Znam Twój profil, cel i to, co dziś zjadłeś. Pytaj o treningi, jedzenie albo postępy 💪</p></div>`}
-      ${msgs.map((m) => `<div class="bubble ${m.role}">${m.role === "assistant" ? md(m.content) : `<p>${h(m.content)}</p>`}</div>`).join("")}
+      ${msgs.map((m) => `<div class="bubble ${m.role}">${bubble(m)}</div>`).join("")}
     </div>
     <div class="chips">${QUICK.map((q) => `<button class="chip">${h(q)}</button>`).join("")}</div>
     <form class="composer" id="composer">
@@ -416,6 +672,8 @@ async function renderCoach() {
     </form>`;
 
   const chat = $("#chat"), input = $("#msg"), form = $("#composer");
+  const rebind = () => bindCoach(chat, lib, async () => { lib = await loadLibrary(); });
+  rebind();
   const scroll = () => window.scrollTo(0, document.body.scrollHeight);
   scroll();
   attachMic($(".mic", form), input);
@@ -431,7 +689,8 @@ async function renderCoach() {
     input.value = ""; input.oninput(); scroll();
     try {
       const res = await callAI({ action: "chat", day: localDay(), message: text });
-      $(".typing", chat).outerHTML = `<div class="bubble assistant">${md(res.reply)}</div>`;
+      $(".typing", chat).outerHTML = `<div class="bubble assistant">${coachHtml(res.reply, lib)}</div>`;
+      rebind();
     } catch (e) {
       $(".typing", chat).outerHTML = `<div class="bubble assistant error"><p>⚠️ ${h(e.message)}</p></div>`;
     } finally {
@@ -454,71 +713,9 @@ async function renderCoach() {
 }
 
 // ═════════ Treningi ═════════
-const setsToText = (sets) => (sets ?? []).map((s) => (s.kg ? `${s.reps}x${s.kg}` : `${s.reps}`)).join(", ");
-const textToSets = (txt) => txt.split(/[,;]+/).map((p) => p.trim()).filter(Boolean).map((p) => {
-  const [reps, kg] = p.toLowerCase().replace(/kg/g, "").split(/\s*[x×*]\s*/);
-  return { reps: Number(reps) || 0, kg: Number(String(kg ?? "").replace(",", ".")) || 0 };
-});
-
-async function renderWorkouts() {
-  const { data: list = [] } = await sb.from("workouts").select("*").order("day", { ascending: false }).limit(40);
-  view().innerHTML = `
-    <header class="page-head"><h2>Treningi</h2><button class="btn primary small" id="new">＋ Nowy</button></header>
-    <button class="banner" id="ask">✨ Poproś trenera o plan na dziś →</button>
-    ${list.map((w) => `
-      <button class="card workout" data-id="${w.id}">
-        <div class="row"><b class="grow">${h(w.title)}</b><span class="muted">${new Date(w.day + "T12:00").toLocaleDateString("pl-PL", { day: "numeric", month: "short" })}</span></div>
-        <div class="muted">${[w.duration_min && `${w.duration_min} min`, w.kcal_burned && `${w.kcal_burned} kcal`].filter(Boolean).join(" · ")}</div>
-        <ul>${(w.exercises ?? []).map((e) => `<li>${h(e.name)} <span class="muted">${h(setsToText(e.sets))}</span></li>`).join("")}</ul>
-      </button>`).join("") || `<p class="muted center">Brak treningów. Dodaj pierwszy albo poproś trenera o plan.</p>`}`;
-
-  $("#new").onclick = () => openWorkout();
-  $("#ask").onclick = () => { state.pendingCoach = "Zaproponuj mi trening na dziś"; location.hash = "#coach"; };
-  $$(".workout").forEach((b) => (b.onclick = () => openWorkout(list.find((w) => String(w.id) === b.dataset.id))));
-}
-
-function openWorkout(w = null) {
-  const exRow = (e = { name: "", sets: [] }) => `
-    <div class="ex"><input class="ex-name" placeholder="Ćwiczenie, np. Przysiad" value="${h(e.name)}">
-    <input class="ex-sets" placeholder="powt×kg, np. 10x40, 10x40, 8x45" value="${h(setsToText(e.sets))}">
-    <button type="button" class="icon-btn ex-rm" aria-label="Usuń ćwiczenie">✕</button></div>`;
-
-  const sheet = openSheet(`
-    <div class="sheet-head"><h3>${w ? "Edytuj trening" : "Nowy trening"}</h3><button class="icon-btn" data-close aria-label="Zamknij">✕</button></div>
-    <form class="grid-form" id="wf">
-      <label class="full">Nazwa<input name="title" value="${h(w?.title ?? "")}" placeholder="np. Push / Nogi / Bieganie" required></label>
-      <label>Data<input name="day" type="date" value="${w?.day ?? localDay()}"></label>
-      <label>Minuty<input name="duration" type="number" inputmode="numeric" value="${w?.duration_min ?? ""}"></label>
-      <label class="full">Spalone kcal (opcjonalnie)<input name="kcal" type="number" inputmode="numeric" value="${w?.kcal_burned ?? ""}"></label>
-      <div class="full" id="exs">${(w?.exercises?.length ? w.exercises : [undefined]).map((e) => exRow(e)).join("")}</div>
-      <button type="button" class="btn ghost full" id="add-ex">＋ Ćwiczenie</button>
-      <label class="full">Notatki<textarea name="notes" rows="2">${h(w?.notes ?? "")}</textarea></label>
-      <button class="btn primary full">Zapisz</button>
-      ${w ? `<button type="button" class="btn danger full" id="wdel">Usuń trening</button>` : ""}
-    </form>`);
-
-  const bindRm = () => $$(".ex-rm", sheet).forEach((b) => (b.onclick = () => b.parentElement.remove()));
-  bindRm();
-  $("#add-ex", sheet).onclick = () => { $("#exs", sheet).insertAdjacentHTML("beforeend", exRow()); bindRm(); };
-
-  const f = $("#wf", sheet);
-  f.onsubmit = async (e) => {
-    e.preventDefault();
-    const exercises = $$(".ex", sheet)
-      .map((r) => ({ name: $(".ex-name", r).value.trim(), sets: textToSets($(".ex-sets", r).value) }))
-      .filter((x) => x.name);
-    const row = { title: f.title.value, day: f.day.value || localDay(), duration_min: Number(f.duration.value) || null,
-      kcal_burned: Number(f.kcal.value) || null, notes: f.notes.value || null, exercises };
-    const { error } = w ? await sb.from("workouts").update(row).eq("id", w.id) : await sb.from("workouts").insert(row);
-    if (error) return toast(error.message, "err");
-    closeSheet(); renderWorkouts(); toast("Zapisano trening", "ok");
-  };
-  if (w) $("#wdel", sheet).onclick = async () => {
-    if (!confirm("Usunąć trening?")) return;
-    await sb.from("workouts").delete().eq("id", w.id);
-    closeSheet(); renderWorkouts();
-  };
-}
+// deklaracje funkcji (nie const), bo VIEWS odwołuje się do nich na górze pliku
+function askCoach(q) { state.pendingCoach = q; location.hash = "#coach"; }
+function renderWorkouts() { return renderTraining(view(), askCoach); }
 
 // ═════════ Postępy ═════════
 async function renderProgress() {
@@ -600,8 +797,12 @@ async function renderProgress() {
 
 // ═════════ Ustawienia ═════════
 async function renderSettings() {
-  const p = state.profile ?? {}, tr = p.training ?? {};
-  const { data: usage } = await sb.from("ai_usage").select("count").eq("day", localDay()).maybeSingle();
+  const p = state.profile ?? {}, tr = p.training ?? {}, fp = p.food_prefs ?? {};
+  const [{ data: usage }, { data: secret, error: secretErr }] = await Promise.all([
+    sb.from("ai_usage").select("count").eq("day", localDay()).maybeSingle(),
+    sb.from("user_secrets").select("gemini_key").eq("user_id", state.user.id).maybeSingle(),
+  ]);
+  const ownKey = secret?.gemini_key ?? "";
   const opt = (val, cur, label) => `<option value="${val}" ${String(cur) === String(val) ? "selected" : ""}>${label}</option>`;
 
   view().innerHTML = `
@@ -637,10 +838,38 @@ async function renderSettings() {
         <label class="full">Co lubisz / czego nie<input name="t_likes" value="${h(tr.likes ?? "")}" placeholder="np. lubię martwy ciąg, nie znoszę biegania"></label>
         <label class="full">Inne uwagi dla trenera<textarea name="t_notes" rows="2">${h(tr.notes ?? "")}</textarea></label>
       </div>
+
+      <div class="card grid-form">
+        <h3 class="full">Jedzenie <span class="muted small">— żeby trener proponował to, co zjesz</span></h3>
+        <label class="full">Co lubisz jeść<textarea name="f_likes" rows="2" placeholder="np. tosty, makaron, kurczak, twaróg, pizza z piekarnika">${h(fp.likes ?? "")}</textarea></label>
+        <label class="full">Czego nie jesz<input name="f_dislikes" value="${h(fp.dislikes ?? "")}" placeholder="np. ryby, komosa, brokuły"></label>
+        <label class="full">Budżet<input name="f_budget" value="${h(fp.budget ?? "")}" placeholder="np. ~60–70 zł/tydz., dużo jedzenia z domu"></label>
+        <label class="full">Gotowanie<input name="f_cooking" value="${h(fp.cooking ?? "")}" placeholder="np. mikrofala i patelnia, max 15 min"></label>
+        <label class="full">Inne<input name="f_notes" value="${h(fp.notes ?? "")}" placeholder="np. jem w szkole/pracy z pudełka"></label>
+      </div>
+
+      <div class="card grid-form">
+        <h3 class="full">Co trener ma pamiętać</h3>
+        <label class="full"><textarea name="coach_notes" rows="3">${h(p.coach_notes ?? "Redukcja tłuszczu, ale chcę budować mięśnie i robić progresję siłową. Nowości proponuj rzadko, chyba że poproszę.")}</textarea></label>
+      </div>
       <button class="btn primary wide">Zapisz</button>
     </form>
+    ${secretErr ? "" : `<div class="card grid-form" id="keycard">
+      <h3 class="full">🔑 Własny klucz AI <span class="muted small">— opcjonalnie, za darmo</span></h3>
+      <p class="full muted small">Bez klucza korzystasz ze wspólnej puli, którą dzielicie się we dwoje.
+        Z własnym kluczem masz swoją osobną darmową pulę od Google. Klucz zakładasz w 2 minuty:
+        <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> →
+        „Create API key” → skopiuj i wklej tutaj. Widzisz go tylko ty.</p>
+      ${ownKey
+        ? `<div class="full row"><span class="grow">Ustawiony ✓ <span class="muted">(…${h(ownKey.slice(-4))})</span></span>
+             <button type="button" class="btn ghost small" id="key-del">Usuń</button></div>`
+        : `<label class="full">Klucz Gemini<input id="key-in" type="password" autocomplete="off" placeholder="AIza…"></label>
+           <button type="button" class="btn full" id="key-save">Zapisz klucz</button>`}
+    </div>`}
     <div class="card">
-      <div class="row"><span class="grow muted">Zapytania AI dziś</span><b>${usage?.count ?? 0}</b></div>
+      <div class="row"><span class="grow muted">Zapytania AI dziś</span><b>${usage?.count ?? 0}${ownKey ? ` <span class="muted small">(twój klucz)</span>` : ""}</b></div>
+      <div class="row"><span class="grow muted">Mocny model (Gemini 3.8 Flash)</span><b>${Math.min(usage?.count ?? 0, 10)} / 10</b></div>
+      <p class="muted small">Pierwsze 10 zapytań dnia liczy mądrzejszy model, potem apka sama przechodzi na szybszy „Lite”.</p>
       <div class="row"><span class="grow muted">Konto</span><span>${h(state.user.email)}</span></div>
       <button class="btn ghost wide" id="logout">Wyloguj</button>
     </div>`;
@@ -662,21 +891,37 @@ async function renderSettings() {
       days_per_week: Number(f.t_days.value) || null, session_min: Number(f.t_min.value) || null,
       equipment: f.t_eq.value, injuries: f.t_inj.value, likes: f.t_likes.value, notes: f.t_notes.value,
     },
+    food_prefs: {
+      likes: f.f_likes.value, dislikes: f.f_dislikes.value, budget: f.f_budget.value,
+      cooking: f.f_cooking.value, notes: f.f_notes.value,
+    },
+    coach_notes: f.coach_notes.value || null,
     updated_at: new Date().toISOString(),
   });
+  const ov = p.target_override;
   const preview = () => {
+    // podgląd zawsze pokazuje wynik wzoru dla wpisanych danych; aktywny cel od AI jest opisany niżej
     const t = targets(read(), Number(f.weight.value) || null);
     $("#tg").innerHTML = t
       ? `<div><span class="muted">BMR</span><b>${t.bmr}</b></div><div><span class="muted">TDEE</span><b>${t.tdee}</b></div>
-         <div class="hl"><span class="muted">Cel dzienny</span><b>${t.kcal} kcal</b></div>
-         <div><span class="muted">Białko</span><b>${t.protein} g</b></div><div><span class="muted">Tłuszcz</span><b>${t.fat} g</b></div><div><span class="muted">Węgle</span><b>${t.carbs} g</b></div>`
+         <div class="hl"><span class="muted">${ov?.kcal ? "Wzór (punkt wyjścia)" : "Cel dzienny (wzór)"}</span><b>${t.kcal} kcal</b></div>
+         <div><span class="muted">Białko</span><b>${t.protein} g</b></div><div><span class="muted">Tłuszcz</span><b>${t.fat} g</b></div><div><span class="muted">Węgle</span><b>${t.carbs} g</b></div>
+         ${ov?.kcal ? `<div class="ai-target"><span>✨ Aktywny cel od AI <span class="muted">(${new Date(ov.at).toLocaleDateString("pl-PL")}, przy wadze ${ov.weight} kg)</span></span>
+           <b>${ov.kcal} kcal · B ${ov.protein} · T ${ov.fat} · W ${ov.carbs}</b>
+           <button type="button" class="btn ghost small" id="ov-reset">Wróć do wzoru</button></div>` : ""}`
       : `<p class="muted">Uzupełnij płeć, datę urodzenia, wzrost i wagę — cel wyliczy się sam.</p>`;
+    const reset = $("#ov-reset");
+    if (reset) reset.onclick = async () => {
+      await sb.from("profiles").update({ target_override: null }).eq("id", state.user.id);
+      await loadProfile(); toast("Cel liczony znowu ze wzoru"); renderSettings();
+    };
   };
   f.oninput = preview;
   preview();
 
   f.onsubmit = async (e) => {
     e.preventDefault();
+    const btn = $("#sf > .btn.primary");
     const row = read();
     const { error } = await sb.from("profiles").upsert(row);
     if (error) return toast(error.message, "err");
@@ -686,10 +931,58 @@ async function renderSettings() {
       if (we) return toast(we.message, "err");
     }
     await loadProfile();
-    toast("Zapisano", "ok");
-    location.hash = "#today";
+    if (!targets(state.profile, state.weight)) { toast("Zapisano", "ok"); return; }
+    // AI analizuje dane (trend wagi, jedzenie, treningi) i proponuje cel — jedno zapytanie
+    btn.disabled = true; btn.textContent = "Zapisano ✓ — AI analizuje cel…";
+    try {
+      openTargetProposal(await callAI({ action: "targets", day: localDay() }));
+    } catch (err) {
+      toast(`Zapisano. Analiza AI nie wyszła: ${err.message}`, "warn");
+    } finally {
+      btn.disabled = false; btn.textContent = "Zapisz";
+    }
   };
   $("#logout").onclick = () => sb.auth.signOut();
+
+  const keySave = $("#key-save"), keyDel = $("#key-del");
+  if (keySave) keySave.onclick = async () => {
+    const key = $("#key-in").value.trim();
+    if (!/^AIza[\w-]{20,}$/.test(key)) return toast("To nie wygląda na klucz Gemini (zaczyna się od AIza…)", "err");
+    const { error } = await sb.from("user_secrets").upsert({ user_id: state.user.id, gemini_key: key, updated_at: new Date().toISOString() });
+    if (error) return toast(error.message, "err");
+    toast("Klucz zapisany — AI używa teraz twojej puli", "ok"); renderSettings();
+  };
+  if (keyDel) keyDel.onclick = async () => {
+    if (!confirm("Usunąć własny klucz? AI wróci do wspólnej puli.")) return;
+    await sb.from("user_secrets").delete().eq("user_id", state.user.id);
+    toast("Klucz usunięty"); renderSettings();
+  };
+}
+
+function openTargetProposal(r) {
+  const f = r.formula;
+  const row = (label, a, b, unit) => `<div class="row wrow"><span class="grow">${label}</span>
+    <span class="muted">${a} ${unit}</span><span class="arrow">→</span><b>${b} ${unit}</b></div>`;
+  const sheet = openSheet(`
+    <div class="sheet-head"><h3>✨ Propozycja celu od AI</h3><button class="icon-btn" data-close aria-label="Zamknij">✕</button></div>
+    <div class="card">
+      <div class="row muted small"><span class="grow"></span><span>wzór</span><span class="arrow"></span><span>AI</span></div>
+      ${row("Kalorie", f.kcal, r.kcal, "kcal")}${row("Białko", f.protein, r.protein, "g")}
+      ${row("Tłuszcze", f.fat, r.fat, "g")}${row("Węglowodany", f.carbs, r.carbs, "g")}
+    </div>
+    <div class="note">${md(r.reasoning || "")}</div>
+    <button class="btn primary wide" id="tp-use">✓ Używaj celu od AI</button>
+    <button class="btn ghost wide" id="tp-formula">Zostaw wzór</button>`);
+  const save = async (override) => {
+    const { error } = await sb.from("profiles").update({ target_override: override }).eq("id", state.user.id);
+    if (error) return toast(error.message, "err");
+    await loadProfile(); closeSheet();
+    toast(override ? "Cel od AI ustawiony" : "Zostaje cel ze wzoru", "ok");
+    location.hash = "#today";
+  };
+  $("#tp-use", sheet).onclick = () => save({ kcal: r.kcal, protein: r.protein, fat: r.fat, carbs: r.carbs,
+    reasoning: r.reasoning, at: new Date().toISOString(), weight: state.weight });
+  $("#tp-formula", sheet).onclick = () => save(null);
 }
 
 // ═════════ PWA ═════════
