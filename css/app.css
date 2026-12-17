@@ -140,6 +140,91 @@ label > input, label > select, label > textarea { margin-top: 4px; }
 .entry-kcal { font-weight: 700; }
 .entry-macros { font-size: 12px; grid-column: 1 / -1; }
 .empty { padding: 4px 14px; }
+.entry { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.entry .check { display: none; color: var(--accent); font-weight: 700; margin-right: 6px; }
+.entry.sel { outline: 2px solid var(--accent); background: #2a1a10; }
+.entry.sel .check { display: inline; }
+body:has(.selbar) { padding-bottom: calc(var(--tabs-h) + var(--safe-b) + 90px); }
+.hint { font-size: 12px; text-align: center; margin: 8px 0 0; }
+.selbar {
+  position: fixed; left: 0; right: 0; bottom: calc(var(--tabs-h) + var(--safe-b) + 8px); z-index: 6;
+  display: flex; align-items: center; gap: 6px; max-width: 608px; margin: 0 auto; width: calc(100% - 32px);
+  background: var(--card-2); border: 1px solid var(--accent); border-radius: 16px; padding: 8px 10px;
+  box-shadow: 0 8px 24px #000a; font-size: 14px;
+}
+
+/* ───────── Pasek dni ───────── */
+.daystrip { display: flex; gap: 6px; overflow-x: auto; padding: 6px 0 10px; scrollbar-width: none; scroll-snap-type: x proximity; }
+.daystrip::-webkit-scrollbar { display: none; }
+.daystrip button {
+  flex: none; width: 58px; padding: 8px 0; border-radius: 12px; scroll-snap-align: center;
+  background: var(--bg); color: var(--text); border: 1px solid var(--line); font: inherit;
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+}
+.daystrip button small { font-size: 11px; color: var(--muted); text-transform: capitalize; }
+.daystrip button b { font-size: 18px; }
+.daystrip button.on { background: var(--accent); border-color: var(--accent); color: #1a0d00; }
+.daystrip button.on small { color: #1a0d00; }
+.meal-seg button[data-meal="keep"] { flex: 1.2; }
+
+/* ───────── Moje dania ───────── */
+.dish {
+  display: flex; align-items: center; gap: 10px; width: 100%; text-align: left;
+  background: var(--bg); color: var(--text); border: 0; border-radius: 12px; padding: 12px 14px; margin-top: 8px;
+  font: inherit; cursor: pointer; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+}
+.dish .small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item.off { opacity: .4; }
+.item input[type="checkbox"] { width: 22px; height: 22px; flex: none; accent-color: var(--accent); }
+#mine-q { margin-top: 8px; }
+
+/* ───────── Cel od AI ───────── */
+.targets .ai-target {
+  grid-column: 1 / -1; background: #1b2420; border: 1px solid var(--good); text-align: left; gap: 4px;
+}
+.targets .ai-target b { color: var(--good); font-size: 15px; }
+.targets .ai-target .btn { align-self: flex-start; margin-top: 4px; }
+.arrow { width: 22px; text-align: center; color: var(--muted); }
+
+/* ───────── Treningi ───────── */
+.sec { margin: 18px 0 8px; font-size: 15px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.ex-grid { display: flex; flex-direction: column; gap: 8px; }
+.ex-tile {
+  display: flex; align-items: center; gap: 12px; width: 100%; text-align: left;
+  background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 14px;
+  padding: 8px; font: inherit; cursor: pointer; margin: 4px 0;
+}
+.bubble .ex-tile, .sheet .ex-tile { background: var(--bg); }
+.ex-tile.new { border-style: dashed; cursor: default; }
+.ex-photo {
+  flex: none; width: 72px; height: 72px; border-radius: 10px; overflow: hidden;
+  background: var(--card-2); display: flex; align-items: center; justify-content: center; font-size: 30px;
+}
+.ex-photo img { width: 100%; height: 100%; object-fit: cover; }
+.ex-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.ex-body b { font-size: 15px; }
+.ex-body .row { margin-top: 6px; gap: 6px; }
+.ex-body .target { font-size: 13px; color: var(--accent-2); font-weight: 600; }
+.ex-body .done { font-size: 12px; color: var(--good); font-weight: 600; }
+.plan-card .small { margin-top: 6px; }
+.ex-hero { width: 100%; max-height: 260px; object-fit: cover; border-radius: 14px; display: block; margin: 4px 0 8px; }
+
+.logger { background: var(--bg); border-radius: 14px; padding: 12px; margin: 8px 0; }
+.stepper { display: grid; grid-template-columns: 52px 56px 1fr 56px; gap: 8px; align-items: center; margin-bottom: 8px; }
+.stepper span { color: var(--muted); font-size: 14px; }
+.stepper button {
+  height: 52px; border-radius: 12px; border: 1px solid var(--line); background: var(--card-2);
+  color: var(--text); font-size: 26px; font-weight: 600; cursor: pointer;
+}
+.stepper input { height: 52px; text-align: center; font-size: 22px; font-weight: 700; background: var(--card-2); }
+.logger .btn.wide { margin-top: 4px; min-height: 52px; font-size: 17px; }
+.sets { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.set { display: inline-flex; align-items: center; gap: 4px; background: var(--card-2); border-radius: 10px; padding: 2px 2px 2px 10px; font-size: 14px; }
+.set .icon-btn { min-width: 30px; height: 30px; font-size: 13px; color: var(--muted); }
+.tips { background: var(--bg); border-radius: 12px; padding: 10px 12px; margin: 8px 0; }
+.tips summary { font-weight: 600; cursor: pointer; }
+.tips ul { padding-left: 18px; }
+.save-plan { margin-top: 8px; }
 
 .fab {
   position: fixed; right: max(16px, calc(50% - 304px)); bottom: calc(var(--tabs-h) + var(--safe-b) + 16px);
@@ -278,3 +363,12 @@ label > input, label > select, label > textarea { margin-top: 4px; }
 .toast.ok { border-color: var(--good); }
 .toast.warn { border-color: var(--f); }
 .toast.err { border-color: var(--bad); }
+
+/* ── Porównanie ze znajomym ── */
+.duel { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; padding: 10px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.duel .full { grid-column: 1 / -1; }
+.duel span { color: var(--muted); }
+.duel span.win { color: var(--accent-2); font-weight: 600; }
+.score { font-size: 20px; font-weight: 800; color: var(--accent); }
+.duel-line { background: var(--card-2); border-radius: 10px; padding: 8px 10px; }
+#fr-add { gap: 8px; margin: 12px 0 4px; }
